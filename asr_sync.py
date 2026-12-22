@@ -56,12 +56,24 @@ def _decode_android(src, dst):
         return False
 
 
-def _decode_ffmpeg(src, dst):
+def _decode_miniaudio(src, dst):
     try:
-        import ffmpeg_bin
+        import audio_sync
+        return audio_sync._decode_miniaudio(src, dst, RATE)
     except Exception:
         return False
-    return ffmpeg_bin.run_decode(src, dst, RATE, timeout=180, min_bytes=4096)
+
+
+def _decode_ffmpeg(src, dst):
+    exe = shutil.which('ffmpeg')
+    if not exe:
+        return False
+    cmd = [exe, '-v', 'error', '-y', '-i', src, '-ac', '1', '-ar', str(RATE), '-f', 'wav', dst]
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
+        return p.returncode == 0 and os.path.isfile(dst) and os.path.getsize(dst) > 4096
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def decode16(src):
@@ -69,7 +81,7 @@ def decode16(src):
     if os.path.isfile(dst) and os.path.getsize(dst) > 4096:
         return dst
     tmp = dst + '.part'
-    for fn in (_decode_android, _decode_ffmpeg):
+    for fn in (_decode_android, _decode_miniaudio, _decode_ffmpeg):
         try:
             if fn(src, tmp):
                 os.replace(tmp, dst)

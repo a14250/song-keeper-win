@@ -2,16 +2,18 @@
 # PyInstaller 冻结配置（Windows）。在工程目录下执行：
 #   pyinstaller song-keeper-win.spec --noconfirm
 import os
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_submodules, collect_dynamic_libs
 
 PROJ = os.path.abspath('.')
 
 hidden = (collect_submodules('mutagen')
           + collect_submodules('musicdl')
           + collect_submodules('bs4')
+          + collect_submodules('miniaudio')
           + ['PIL', 'PIL.Image', 'ffmpeg_bin'])
 
 datas = [(os.path.join(PROJ, 'web'), 'web')]
+binaries = collect_dynamic_libs('miniaudio')
 
 # 随包附带 ffmpeg.exe（由 CI 下载到 bin/），冻结后落在 _internal/bin/ffmpeg.exe，
 # 运行时 ffmpeg_bin.find() 优先用它解码音频。

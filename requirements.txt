@@ -1,4 +1,5 @@
 flask>=3.0
+miniaudio>=1.60
 requests>=2.31
 mutagen>=1.47
 beautifulsoup4>=4.12
