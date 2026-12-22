@@ -21,7 +21,7 @@ import asr_sync
 import dedup
 from backup import PROVIDER, _sniff_image
 
-APP_VERSION = '1.4.1'
+APP_VERSION = '1.4.2'
 
 # 源码运行时用脚本目录；PyInstaller 冻结后页面资源在 sys._MEIPASS 里
 if getattr(sys, 'frozen', False):
@@ -1268,9 +1268,51 @@ def _resource_path(rel: str) -> str:
     return os.path.join(BASE_DIR, rel)
 
 
+def _win_pick_folder() -> str:
+    """Windows 原生目录选择框（不依赖 tkinter，冻结包里也能用）。"""
+    import ctypes
+    from ctypes import wintypes
+
+    class BROWSEINFOW(ctypes.Structure):
+        _fields_ = [('hwndOwner', wintypes.HWND), ('pidlRoot', ctypes.c_void_p),
+                    ('pszDisplayName', wintypes.LPWSTR), ('lpszTitle', wintypes.LPCWSTR),
+                    ('ulFlags', wintypes.UINT), ('lpfn', ctypes.c_void_p),
+                    ('lParam', wintypes.LPARAM), ('iImage', ctypes.c_int)]
+
+    shell32 = ctypes.windll.shell32
+    ole32 = ctypes.windll.ole32
+    try:
+        ole32.CoInitializeEx(None, 0x2)   # STA：后台线程里弹框必须自己初始化 COM
+    except Exception:
+        pass
+    buf = ctypes.create_unicode_buffer(260)
+    bi = BROWSEINFOW()
+    bi.pszDisplayName = ctypes.cast(buf, wintypes.LPWSTR)
+    bi.lpszTitle = '选择歌曲文件夹'
+    bi.ulFlags = 0x00000001 | 0x00000040          # 只显示文件夹 + 新版对话框
+    shell32.SHBrowseForFolderW.restype = ctypes.c_void_p
+    shell32.SHBrowseForFolderW.argtypes = [ctypes.POINTER(BROWSEINFOW)]
+    pidl = shell32.SHBrowseForFolderW(ctypes.byref(bi))
+    if not pidl:
+        return ''
+    try:
+        path = ctypes.create_unicode_buffer(1024)
+        shell32.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, wintypes.LPWSTR]
+        shell32.SHGetPathFromIDListW(ctypes.c_void_p(pidl), ctypes.cast(path, wintypes.LPWSTR))
+        return path.value
+    finally:
+        ole32.CoTaskMemFree(ctypes.c_void_p(pidl))
+
+
 @app.route('/api/pick-folder', methods=['POST'])
 def api_pick_folder():
-    # 安卓端无桌面文件对话框，目录由前端输入框粘贴手机路径（如 /storage/emulated/0/Music）。
+    # 安卓端无桌面对话框，靠输入框粘贴手机路径；桌面端弹系统选择框
+    if os.name == 'nt':
+        try:
+            folder = _win_pick_folder()
+        except Exception as exc:
+            return jsonify({'folder': '', 'error': '弹框失败：%s' % exc})
+        return jsonify({'folder': folder, 'error': '' if folder else '已取消选择'})
     return jsonify({'folder': '', 'error': '请在输入框粘贴歌曲文件夹路径（如 /storage/emulated/0/Music）'})
 
 

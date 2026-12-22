@@ -79,13 +79,41 @@ def _decode_ffmpeg(src, dst):
     exe = shutil.which('ffmpeg')
     if not exe:
         return False
-    cmd = [exe, '-v', 'error', '-y', '-i', src, '-ac', '1', '-ar', str(SAMPLE_RATE),
+    real, _copied = _ascii_copy(src)
+    cmd = [exe, '-v', 'error', '-y', '-i', real, '-ac', '1', '-ar', str(SAMPLE_RATE),
            '-f', 'wav', dst]
     try:
         proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=150)
         return proc.returncode == 0 and os.path.isfile(dst) and os.path.getsize(dst) > 1024
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+_LAST_DECODE_ERROR = ''
+
+
+def last_error():
+    return _LAST_DECODE_ERROR
+
+
+def _ascii_copy(src):
+    """把非 ASCII 文件名复制成 ASCII 临时文件：Windows 上 C 库按本地区编码打不开这类路径。"""
+    global _LAST_DECODE_ERROR
+    try:
+        if all(ord(c) < 128 for c in src):
+            return src, False
+    except TypeError:
+        return src, False
+    ext = os.path.splitext(src)[1].lower() or '.tmp'
+    dst = os.path.join(_cache_dir(), 'src_%s%s' % (_digest(src), ext))
+    try:
+        if not os.path.isfile(dst) or os.path.getsize(dst) != os.path.getsize(src):
+            import shutil as _sh
+            _sh.copyfile(src, dst)
+        return dst, True
+    except OSError as exc:
+        _LAST_DECODE_ERROR = '复制临时文件失败：%s' % exc
+        return src, False
 
 
 def _decode_miniaudio(src, dst, rate=None):
@@ -97,11 +125,14 @@ def _decode_miniaudio(src, dst, rate=None):
         import miniaudio
     except Exception:
         return False
+    global _LAST_DECODE_ERROR
     rate = int(rate or SAMPLE_RATE)
+    real, copied = _ascii_copy(src)
     try:
-        dec = miniaudio.decode_file(src, output_format=miniaudio.SampleFormat.SIGNED16,
+        dec = miniaudio.decode_file(real, output_format=miniaudio.SampleFormat.SIGNED16,
                                     nchannels=1, sample_rate=rate)
-    except Exception:
+    except Exception as exc:
+        _LAST_DECODE_ERROR = 'miniaudio：%s' % exc
         return False
     try:
         pcm = dec.samples.tobytes()
@@ -218,7 +249,7 @@ def analyze(src):
     wav = decode_to_wav(src)
     if not wav:
         return {'ok': False, 'flux': [], 'thr': 0.0, 'duration': 0.0,
-                'error': '当前环境无法解码音频'}
+                'error': '当前环境无法解码音频' + ('（%s）' % _LAST_DECODE_ERROR if _LAST_DECODE_ERROR else '')}
     cp = os.path.join(_cache_dir(), 'f_%s.pkl' % _digest(wav + '|v4'))
     try:
         if os.path.isfile(cp):

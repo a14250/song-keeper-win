@@ -39,8 +39,8 @@ jobs:
       - name: Trim bundled ffmpeg (miniaudio 已自带解码器，省 173MB)
         run: Remove-Item -Recurse -Force "dist/音乐标签优选/_internal/bin" -ErrorAction SilentlyContinue
       - name: Pack
-        run: Compress-Archive -Path "dist/音乐标签优选/*" -DestinationPath "音乐标签优选-v1.4.1-win.zip" -Force
+        run: Compress-Archive -Path "dist/音乐标签优选/*" -DestinationPath "音乐标签优选-v1.4.2-win.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
           name: win-exe
-          path: 音乐标签优选-v1.4.1-win.zip
+          path: 音乐标签优选-v1.4.2-win.zip
