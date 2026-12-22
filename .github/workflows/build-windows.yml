@@ -36,6 +36,8 @@ jobs:
           $p = Get-ChildItem 'dist' -Recurse -Filter 'ffmpeg.exe' | Select-Object -First 1
           if (-not $p) { throw 'ffmpeg.exe missing from frozen output' }
           Write-Host $p.FullName
+      - name: Trim bundled ffmpeg (miniaudio 已自带解码器，省 173MB)
+        run: Remove-Item -Recurse -Force "dist/音乐标签优选/_internal/bin" -ErrorAction SilentlyContinue
       - name: Pack
         run: Compress-Archive -Path "dist/音乐标签优选/*" -DestinationPath "音乐标签优选-v1.4.1-win.zip" -Force
       - uses: actions/upload-artifact@v4
