@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>音乐标签优选 · 歌词封面修复</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <!-- 顶部导航（毛玻璃固定层） -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">♪</div>
+      <div class="brand-text">
+        <div class="brand-title">音乐标签优选</div>
+        <div class="brand-sub">去重 · 歌词 · 封面 一体化修复</div>
+      </div>
+    </div>
+    <div class="topbar-controls">
+      <div class="folder-wrap">
+        <input id="folder-input" class="folder-input" type="text" placeholder="选择或粘贴歌曲文件夹…" autocomplete="off" spellcheck="false">
+        <div id="folder-history" class="folder-history hidden"></div>
+      </div>
+      <button id="btn-browse" class="btn btn-ghost">浏览…</button>
+      <button id="btn-scan" class="btn btn-primary">扫描</button>
+    </div>
+  </header>
+  <!-- 内容滚入玻璃下方时的渐隐过渡（滚动边缘效果） -->
+  <div class="scroll-veil" id="scroll-veil" aria-hidden="true"></div>
+
+  <!-- 顶部任务面板：可并行多个修复 / 删除任务，常驻可见 -->
+  <section id="task-panel" class="task-panel hidden"></section>
+
+  <!-- 时间轴体检面板：手动扫描歌词时间轴与音频是否对齐（只读，不改文件） -->
+  <section id="tl-panel" class="tl-panel hidden"></section>
+
+  <main class="content">
+    <!-- 统计卡片 -->
+    <section id="stats" class="stats-grid"></section>
+
+    <!-- 工具栏 -->
+    <section class="toolbar">
+      <label class="check-all">
+        <input type="checkbox" id="check-all">
+        <span>全选</span>
+      </label>
+      <span id="selected-count" class="selected-count">未选择</span>
+      <div class="toolbar-actions">
+        <label class="toggle"><input type="checkbox" id="opt-lrc" checked><span>优先同名 .lrc</span></label>
+        <label class="toggle"><input type="checkbox" id="opt-backup" checked><span>在线兜底补全</span></label>
+        <button id="btn-autofix" class="btn btn-primary">一键修复</button>
+        <div class="menu-wrap">
+          <button id="btn-single" class="btn btn-ghost" aria-haspopup="true" aria-expanded="false">单项修复 ▾</button>
+          <div id="single-menu" class="menu hidden" role="menu">
+            <button data-act="scan-timeline" role="menuitem">歌词时间轴体检<span>采样音频，逐首判定</span></button>
+            <button data-act="scan-asr" role="menuitem">语音体检<span>离线语音识别，慢但准</span></button>
+            <button data-act="lyric" role="menuitem">只修歌词<span>清洗 / 补轴 / 换源</span></button>
+            <button data-act="cover" role="menuitem">内嵌封面</button>
+            <button data-act="dedup" role="menuitem">去重清理</button>
+            <button data-act="diag" role="menuitem">网络自检</button>
+            <button data-act="delete" class="danger" role="menuitem">删除所选</button>
+          </div>
+        </div>
+        <button id="btn-align" class="btn btn-accent">歌词对齐</button>
+      </div>
+    </section>
+
+    <!-- 搜索 + 排序 -->
+    <section class="search-bar">
+      <div class="search-box">
+        <span class="search-icon">⌕</span>
+        <input id="search-input" class="search-input" type="text" placeholder="搜索标题、艺人、专辑…" autocomplete="off">
+      </div>
+      <label class="sort-box">
+        <span class="sort-label">排序</span>
+        <select id="sort-select" class="sort-select">
+          <option value="title">标题 A–Z</option>
+          <option value="artist">艺人</option>
+          <option value="bitrate">码率</option>
+          <option value="duration">时长</option>
+          <option value="size">文件大小</option>
+          <option value="issues">问题优先</option>
+        </select>
+      </label>
+    </section>
+
+    <!-- 过滤 chips -->
+    <section class="filters" id="filters"></section>
+
+    <!-- 单一曲目列表：按筛选 chips / 搜索 / 排序渲染，问题类型见每行标签 -->
+    <section id="all-section" class="section-block">
+      <div class="section-head">
+        <div class="section-title">
+          <span class="section-dot"></span>
+          曲目
+          <span id="all-count" class="section-badge">0</span>
+        </div>
+        <span class="section-sub" id="all-sub"></span>
+      </div>
+      <section id="track-list" class="track-list"></section>
+    </section>
+
+    <!-- 空状态 -->
+    <section id="empty" class="empty hidden">
+      <div class="empty-icon">♪</div>
+      <div class="empty-title">还没有扫描歌曲</div>
+      <div class="empty-sub">选择文件夹后点击「扫描」，自动检查重复、歌词与封面</div>
+    </section>
+  </main>
+
+  <!-- 详情抽屉 -->
+  <div id="sheet-mask" class="sheet-mask hidden"></div>
+  <aside id="sheet" class="sheet hidden">
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <div id="sheet-cover" class="sheet-cover">♪</div>
+      <div class="sheet-meta">
+        <h2 id="sheet-title">未选择曲目</h2>
+        <p id="sheet-artist" class="muted"></p>
+        <div id="sheet-chips" class="chips"></div>
+      </div>
+      <button id="sheet-close" class="icon-btn" aria-label="关闭">✕</button>
+    </div>
+    <div class="sheet-body">
+      <div class="sheet-meta-grid" id="sheet-meta-grid"></div>
+      <div class="lyric-card">
+        <div class="lyric-card-title">内嵌歌词</div>
+        <pre id="sheet-lyric" class="lyric-pre">暂无歌词</pre>
+      </div>
+      <div class="sheet-actions">
+        <button id="sheet-fix-lyric" class="btn btn-primary">修复此曲歌词</button>
+        <button id="sheet-embed-cover" class="btn btn-ghost">补内嵌封面</button>
+        <button id="sheet-pick-cover" class="btn btn-ghost">选择本地封面</button>
+        <button id="sheet-backup" class="btn btn-ghost">在线兜底补全</button>
+        <button id="sheet-delete" class="btn btn-danger">删除此曲</button>
+      </div>
+      <input id="cover-file" type="file" accept="image/*" class="hidden">
+    </div>
+  </aside>
+
+  <!-- 删除二次确认模态框 -->
+  <div id="confirm-mask" class="confirm-mask hidden"></div>
+  <aside id="confirm-dialog" class="confirm-dialog hidden" role="dialog" aria-modal="true">
+    <div class="confirm-card">
+      <div class="confirm-icon">⚠</div>
+      <h3 id="confirm-title">确认删除</h3>
+      <p id="confirm-desc" class="confirm-desc"></p>
+      <ul id="confirm-list" class="confirm-list"></ul>
+      <div class="confirm-actions">
+        <button id="confirm-cancel" class="btn btn-ghost">取消</button>
+        <button id="confirm-ok" class="btn btn-danger">确认删除</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 一键修复计划确认弹窗：先展示三阶段将处理的内容，再二次确认 -->
+  <div id="autofix-mask" class="confirm-mask hidden"></div>
+  <aside id="autofix-dialog" class="confirm-dialog hidden" role="dialog" aria-modal="true">
+    <div class="confirm-card">
+      <div class="confirm-icon">✓</div>
+      <h3>一键修复确认</h3>
+      <p class="confirm-desc">将按 <b>封面 → 歌词 → 去重</b> 顺序处理下列曲目，修复前请核对：</p>
+      <div id="autofix-plan" class="autofix-plan"></div>
+      <div class="confirm-actions">
+        <button id="autofix-cancel" class="btn btn-ghost">取消</button>
+        <button id="autofix-ok" class="btn btn-primary">开始修复</button>
+      </div>
+    </div>
+  </aside>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

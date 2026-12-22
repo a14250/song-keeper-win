@@ -1,0 +1,25 @@
+name: build-windows
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+      - name: Freeze
+        run: pyinstaller song-keeper-win.spec --noconfirm
+      - name: Pack
+        run: Compress-Archive -Path "dist/音乐标签优选/*" -DestinationPath "音乐标签优选-v1.4.0-win.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win-exe
+          path: 音乐标签优选-v1.4.0-win.zip
