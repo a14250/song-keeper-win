@@ -9,14 +9,19 @@ PROJ = os.path.abspath('.')
 hidden = (collect_submodules('mutagen')
           + collect_submodules('musicdl')
           + collect_submodules('bs4')
-          + ['PIL', 'PIL.Image'])
+          + ['PIL', 'PIL.Image', 'ffmpeg_bin'])
 
 datas = [(os.path.join(PROJ, 'web'), 'web')]
+
+# 随包附带 ffmpeg.exe（由 CI 下载到 bin/），冻结后落在 _internal/bin/ffmpeg.exe，
+# 运行时 ffmpeg_bin.find() 优先用它解码音频。
+_ff = os.path.join(PROJ, 'bin', 'ffmpeg.exe')
+_binaries = [(_ff, 'bin')] if os.path.isfile(_ff) else []
 
 a = Analysis(
     [os.path.join(PROJ, 'launcher.py')],
     pathex=[PROJ],
-    binaries=[],
+    binaries=_binaries,
     datas=datas,
     hiddenimports=hidden,
     hookspath=[],

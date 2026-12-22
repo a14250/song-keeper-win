@@ -55,16 +55,11 @@ def _decode_android(src, dst):
 
 
 def _decode_ffmpeg(src, dst):
-    exe = shutil.which('ffmpeg')
-    if not exe:
-        return False
-    cmd = [exe, '-v', 'error', '-y', '-i', src, '-ac', '1', '-ar', str(SAMPLE_RATE),
-           '-f', 'wav', dst]
     try:
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=150)
-        return proc.returncode == 0 and os.path.isfile(dst) and os.path.getsize(dst) > 1024
-    except (OSError, subprocess.SubprocessError):
+        import ffmpeg_bin
+    except Exception:
         return False
+    return ffmpeg_bin.run_decode(src, dst, SAMPLE_RATE, timeout=150)
 
 
 def decode_to_wav(src):
@@ -161,12 +156,22 @@ def _flux(sig, rate):
     return flux, max(thr, 0.06)
 
 
+def audio_sync_decode_error():
+    try:
+        import ffmpeg_bin
+        if ffmpeg_bin.find():
+            return '音频解码失败：ffmpeg 无法解码该文件'
+        return '音频解码失败：未找到 ffmpeg（程序目录 bin/ffmpeg.exe 缺失，且系统 PATH 无 ffmpeg）'
+    except Exception:
+        return '当前环境无法解码音频'
+
+
 def analyze(src):
     """解码 → 人声起音流（带磁盘缓存）。返回 {'ok','flux','thr','duration'}。"""
     wav = decode_to_wav(src)
     if not wav:
         return {'ok': False, 'flux': [], 'thr': 0.0, 'duration': 0.0,
-                'error': '当前环境无法解码音频'}
+                'error': audio_sync_decode_error()}
     cp = os.path.join(_cache_dir(), 'f_%s.pkl' % _digest(wav + '|v2'))
     try:
         if os.path.isfile(cp):

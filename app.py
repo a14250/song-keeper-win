@@ -6,6 +6,7 @@ import sys
 import json
 import tempfile
 import base64
+import shutil
 import subprocess
 import threading
 import time
@@ -21,7 +22,7 @@ import asr_sync
 import dedup
 from backup import PROVIDER, _sniff_image
 
-APP_VERSION = '1.4.0'
+APP_VERSION = '1.4.1'
 
 # 源码运行时用脚本目录；PyInstaller 冻结后页面资源在 sys._MEIPASS 里
 if getattr(sys, 'frozen', False):
@@ -547,7 +548,14 @@ def api_timeline_scan():
     chunk = paths[offset:offset + limit]
     if not chunk:
         return jsonify({'ok': True, 'items': [], 'stats': {}, 'next_offset': None})
-    items = [_timeline_probe(p, audio=audio, asr=asr) for p in chunk]
+    # 采样体检要解码 + 纯 Python 算起音流，单曲约 1~3s；按线程池并行（顺序不变）。
+    workers = min(_fix_workers(), len(chunk))
+    if workers > 1 and not asr:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            items = list(pool.map(lambda p: _timeline_probe(p, audio=audio, asr=asr), chunk))
+    else:
+        items = [_timeline_probe(p, audio=audio, asr=asr) for p in chunk]
     stats = {'total': len(items), 'aligned': 0, 'drift': 0, 'mismatch': 0,
              'conflict': 0, 'uncertain': 0, 'no_timestamp': 0, 'skipped': 0,
              'asr_aligned': 0, 'needs_fix': 0}
@@ -1268,9 +1276,58 @@ def _resource_path(rel: str) -> str:
     return os.path.join(BASE_DIR, rel)
 
 
+def _pick_folder_windows():
+    """Windows 桌面端：借 PowerShell 调系统文件夹选择框，返回选中路径（取消返回空串）。"""
+    exe = shutil.which('powershell') or os.path.join(
+        os.environ.get('SystemRoot', r'C:\Windows'),
+        'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    fd, out_path = tempfile.mkstemp(prefix='sk_pick_', suffix='.txt')
+    os.close(fd)
+    quoted = out_path.replace("'", "''")
+    ps = (
+        "Add-Type -AssemblyName System.Windows.Forms\n"
+        "$owner = New-Object System.Windows.Forms.Form\n"
+        "$owner.TopMost = $true; $owner.StartPosition = 'CenterScreen'\n"
+        "$owner.ShowInTaskbar = $false; $owner.Opacity = 0; $owner.Width = 1; $owner.Height = 1\n"
+        "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog\n"
+        "$dlg.Description = '选择存放歌曲的文件夹'; $dlg.ShowNewFolderButton = $false\n"
+        "if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {\n"
+        "  [System.IO.File]::WriteAllText('%s', $dlg.SelectedPath, [System.Text.Encoding]::UTF8)\n"
+        "}\n" % quoted
+    )
+    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
+    try:
+        subprocess.run([exe, '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass',
+                        '-WindowStyle', 'Hidden', '-Command', ps],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=900, creationflags=flags)
+        try:
+            if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+                with open(out_path, 'r', encoding='utf-8-sig') as fh:
+                    return fh.read().strip()
+        finally:
+            try:
+                os.remove(out_path)
+            except OSError:
+                pass
+        return ''
+    except Exception:
+        try:
+            os.remove(out_path)
+        except OSError:
+            pass
+        raise
+
+
 @app.route('/api/pick-folder', methods=['POST'])
 def api_pick_folder():
-    # 安卓端无桌面文件对话框，目录由前端输入框粘贴手机路径（如 /storage/emulated/0/Music）。
+    # Windows 桌面端弹系统文件夹选择框；安卓端走 SkBridge 原生选择器，不会到这里。
+    if os.name == 'nt':
+        try:
+            folder = _pick_folder_windows()
+        except Exception as exc:
+            return jsonify({'folder': '', 'error': '系统文件夹对话框调用失败（%s），可直接粘贴文件夹路径' % str(exc)[:80]})
+        return jsonify({'folder': folder, 'error': ''})
     return jsonify({'folder': '', 'error': '请在输入框粘贴歌曲文件夹路径（如 /storage/emulated/0/Music）'})
 
 

@@ -19,18 +19,41 @@ def _base_dir() -> str:
     return path
 
 
-def _free_port(preferred: int = 5000) -> int:
-    for port in [preferred, 5001, 5002, 5050, 8080, 0]:
+def _port_busy(port: int) -> bool:
+    """端口是否已被占用。
+
+    Windows 上 SO_REUSEADDR 允许重复绑定同一端口（旧版程序在 5000 上听着，
+    新版还能「绑上」5000，结果请求被旧进程接走），所以先真实连一下：
+    能连上就说明有进程在听，必须换下一个端口。
+    """
+    for host in ('127.0.0.1', '::1'):
         try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            s.bind(('127.0.0.1', port))
-            got = s.getsockname()[1]
-            s.close()
-            return got
+            with socket.create_connection((host, port), timeout=0.25):
+                return True
         except OSError:
-            continue
-    return 5000
+            pass
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if os.name == 'nt':
+            s.setsockopt(socket.SOL_SOCKET, getattr(socket, 'SO_EXCLUSIVEADDRUSE', -5), 1)
+        s.bind(('127.0.0.1', port))
+        return False
+    except OSError:
+        return True
+    finally:
+        s.close()
+
+
+def _free_port(preferred: int = 5000) -> int:
+    for port in [preferred, 5001, 5002, 5050, 8080]:
+        if not _port_busy(port):
+            return port
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+    finally:
+        s.close()
 
 
 def main():

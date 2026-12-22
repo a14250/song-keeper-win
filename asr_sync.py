@@ -57,15 +57,11 @@ def _decode_android(src, dst):
 
 
 def _decode_ffmpeg(src, dst):
-    exe = shutil.which('ffmpeg')
-    if not exe:
-        return False
-    cmd = [exe, '-v', 'error', '-y', '-i', src, '-ac', '1', '-ar', str(RATE), '-f', 'wav', dst]
     try:
-        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
-        return p.returncode == 0 and os.path.isfile(dst) and os.path.getsize(dst) > 4096
-    except (OSError, subprocess.SubprocessError):
+        import ffmpeg_bin
+    except Exception:
         return False
+    return ffmpeg_bin.run_decode(src, dst, RATE, timeout=180, min_bytes=4096)
 
 
 def decode16(src):
