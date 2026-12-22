@@ -21,7 +21,7 @@ import asr_sync
 import dedup
 from backup import PROVIDER, _sniff_image
 
-APP_VERSION = '1.4.2'
+APP_VERSION = '1.4.3'
 
 # 源码运行时用脚本目录；PyInstaller 冻结后页面资源在 sys._MEIPASS 里
 if getattr(sys, 'frozen', False):
@@ -381,9 +381,10 @@ def api_diag_online():
 # ---------------------------------------------------------------------------
 
 TIMELINE_LABEL = {
-    'aligned': '已对齐', 'drift': '时间轴偏移', 'mismatch': '未验证版本',
+    'aligned': '与官方一致', 'drift': '时间轴偏移', 'mismatch': '词与官方不符',
+    'retime': '时间轴需重排',
     'tempo': '速度差校正',
-    'conflict': '词轴冲突', 'uncertain': '证据不足', 'no_timestamp': '无时间轴',
+    'conflict': '词轴冲突', 'uncertain': '无法核验', 'no_timestamp': '无时间轴',
     'no_lyric': '无歌词', 'no_duration': '时长未知', 'error': '读取失败',
     'no_audio': '无法解码',
     'asr_aligned': '语音对齐', 'asr_ready': '语音可定位',
@@ -418,6 +419,108 @@ def _src_spec(path: str) -> str:
     return ''
 
 
+def _ts_list(lyric: str) -> list:
+    """歌词里所有时间轴毫秒值（行首标签，不含重复内联标签）。"""
+    out = []
+    for _idx, stamps in audio_sync._line_times(lyric or ''):
+        if stamps:
+            out.append(stamps[0])
+    return out
+
+
+def _lyric_text(lyric: str) -> str:
+    """歌词正文归一：去时间标签、去制作信息行、去标点空白，只留字。"""
+    import re as _re
+    keep = []
+    for line in (lyric or '').splitlines():
+        text = lrc_time.strip_tag(line) if hasattr(lrc_time, 'strip_tag') else line
+        text = _re.sub(r'\[[^\]]*\]', '', text).strip()
+        if not text or audio_sync._is_meta(text):
+            continue
+        if audio_sync._is_meta(''.join(text.split()[:6])):
+            continue
+        keep.append(text)
+    t = ''.join(keep).lower()
+    return _re.sub(r'[^0-9a-z\u4e00-\u9fff]+', '', t)
+
+
+def _timeline_sane(lyric: str, duration: float) -> tuple:
+    """词轴自身是否自洽：只靠时长与行结构，这几条是真能判的。"""
+    ts = _ts_list(lyric)
+    probs = []
+    if len(ts) < 3:
+        return False, ['时间轴行数过少']
+    if any(b < a for a, b in zip(ts, ts[1:])):
+        probs.append('时间轴乱序')
+    if duration:
+        if ts[-1] > duration * 1000 + 2500:
+            probs.append('末行 %.0fs 超出时长 %.0fs' % (ts[-1] / 1000.0, duration))
+        if ts[0] > 90000:
+            probs.append('首行 %.0fs 太靠后' % (ts[0] / 1000.0))
+    gaps = sorted(b - a for a, b in zip(ts, ts[1:]))
+    if gaps:
+        med = gaps[len(gaps) // 2] / 1000.0
+        if med < 0.8:
+            probs.append('行距中位 %.1fs 过密' % med)
+        elif med > 25:
+            probs.append('行距中位 %.0fs 过疏' % med)
+    dup = sum(1 for a, b in zip(ts, ts[1:]) if b == a)
+    if dup > len(ts) * 0.4:
+        probs.append('重复时间戳过多')
+    return (not probs), probs
+
+
+def _official_verify(title: str, artist: str, lyric: str, duration: float) -> dict:
+    """拿在线官方带时间轴歌词核验本地词：文本对不对、轴自不自洽。
+
+    音频起音流那条路已在真曲上验证为「无分辨力」（对齐与平移 5s、随机词轴得分几乎相同），
+    所以判定退回可确定的事实：官方词文本 + 时间轴自身是否站得住。
+    """
+    import difflib
+    res = {'verdict': 'uncertain', 'sim': 0.0, 'source': '', 'note': '', 'official': ''}
+    if not title:
+        res['note'] = '无标题，无法检索官方词'
+        return res
+    try:
+        r = PROVIDER.fetch(title, artist, want_lyric=True, want_cover=False)
+    except Exception as exc:
+        res['note'] = '在线取词失败：%s' % str(exc)[:60]
+        return res
+    off = (r.get('lyric') or '').strip()
+    res['source'] = r.get('source') or ''
+    if len(_ts_list(off)) < 3:
+        res['note'] = '官方词无时间轴或未取到'
+        return res
+    mine, theirs = _lyric_text(lyric), _lyric_text(off)
+    if not mine:
+        res['note'] = '本地词无正文'
+        return res
+    sim = difflib.SequenceMatcher(None, mine, theirs).ratio()
+    matched = sum(b.size for b in difflib.SequenceMatcher(None, mine, theirs).get_matching_blocks())
+    contain = matched / float(len(mine))
+    sane, probs = _timeline_sane(lyric, duration)
+    res.update(sim=round(sim, 3), contain=round(contain, 3), official=off,
+               sane=sane, problems=probs)
+    if sim >= 0.6 or contain >= 0.8:
+        if sane:
+            res['verdict'] = 'aligned'
+            res['note'] = '文本与官方一致（%d%%），时间轴自洽' % int(max(sim, contain) * 100)
+        else:
+            res['verdict'] = 'retime'
+            res['note'] = '文本与官方一致（%d%%），但时间轴有问题：%s' % (
+                int(max(sim, contain) * 100), '、'.join(probs))
+    elif sim < 0.35 and contain < 0.5:
+        res['verdict'] = 'mismatch'
+        res['note'] = '本地词与官方只对上 %d%%（%s）' % (int(max(sim, contain) * 100), res['source'])
+    else:
+        res['note'] = '文本部分吻合（%d%%），不动' % int(max(sim, contain) * 100)
+    return res
+
+
+def _official_text(vinfo: dict) -> str:
+    return vinfo.get('note') or '官方词核验未通过'
+
+
 def _timeline_probe(path: str, audio: bool = False, asr: bool = False) -> dict:
     """单曲时间轴体检：返回判定、首行偏移量（ms）与诊断备注。
 
@@ -444,6 +547,19 @@ def _timeline_probe(path: str, audio: bool = False, asr: bool = False) -> dict:
         item['label'] = TIMELINE_LABEL['error']
         return item
     lyric = report.get('lyric') or ''
+    if not lyric:
+        # 只有外挂 .lrc 的曲目也要能核验：播放器读的就是这个文件
+        side_text = ''
+        try:
+            side_text = tags.find_external_lrc(path) or ''
+        except Exception:
+            side_text = ''
+        if side_text.strip():
+            lyric = side_text
+            item['lrc_file'] = item.get('lrc_file') or '(外挂 .lrc)'
+            item['lines'] = lyric_norm.count_timestamp_lines(lyric)
+            item['has_timestamp'] = lyric_norm.has_timestamp(lyric)
+            report['has_timestamp'] = item['has_timestamp']
     if not lyric:
         item['label'] = TIMELINE_LABEL['no_lyric']
         return item
@@ -483,23 +599,17 @@ def _timeline_probe(path: str, audio: bool = False, asr: bool = False) -> dict:
 
     if audio:
         try:
-            j = audio_sync.judge(lyric, path, expected_duration=duration)
+            v = _official_verify(item.get('title') or '', item.get('artist') or '',
+                                 lyric, duration)
         except Exception as exc:
-            item.update(audio_verdict='error', audio_note=f'{type(exc).__name__}: {exc}'[:80])
-            return item
-        item.update(audio_verdict=j['verdict'], audio_shift=j.get('shift', 0),
-                    audio_score=j.get('hit_before', 0), audio_best=j.get('hit_best', 0),
-                    audio_sig=j.get('sig', 0), audio_null=j.get('null_max', 0),
-                    audio_rms=j.get('rms_db', 0), audio_peak=j.get('peak_db', 0),
-                    audio_dur=j.get('duration', 0),
-                    audio_note='；'.join(j.get('notes') or [])[:120])
-        if j['verdict'] == 'no_audio':
-            item['audio_note'] = j.get('error') or '无法解码音频'
-        # 采样结论优先：时长吻合但整首平移，只有采样能看出来
-        if j['verdict'] in ('aligned', 'drift', 'mismatch', 'uncertain', 'tempo'):
-            verdict = {'uncertain': 'uncertain'}.get(j['verdict'], j['verdict'])
+            v = {'verdict': 'uncertain', 'note': f'{type(exc).__name__}: {exc}'[:80]}
+        item.update(official_verdict=v.get('verdict'), official_sim=v.get('sim', 0),
+                    official_source=v.get('source', ''), official_note=v.get('note', ''))
+        # 官方词核验结论优先：文本一致但轴乱 → 重排；文本不符 → 换词
+        if v.get('verdict') in ('aligned', 'retime', 'mismatch', 'uncertain'):
+            verdict = v['verdict']
             item.update(verdict=verdict, label=TIMELINE_LABEL.get(verdict, verdict),
-                        delta=j.get('shift', 0), notes=[item['audio_note']])
+                        delta=0, notes=[v.get('note') or ''])
     # 语音识别兜底：起音流分不清人声与伴奏，只有「第几秒唱了哪些字」是真依据
     if asr and (verdict in ('mismatch', 'uncertain', 'no_timestamp')
                 or item.get('audio_verdict') in ('mismatch', 'uncertain', 'no_audio')):
@@ -549,20 +659,21 @@ def api_timeline_scan():
         return jsonify({'ok': True, 'items': [], 'stats': {}, 'next_offset': None})
     items = [_timeline_probe(p, audio=audio, asr=asr) for p in chunk]
     stats = {'total': len(items), 'aligned': 0, 'drift': 0, 'mismatch': 0,
-             'conflict': 0, 'uncertain': 0, 'no_timestamp': 0, 'skipped': 0,
-             'asr_aligned': 0, 'needs_fix': 0}
+             'retime': 0, 'conflict': 0, 'uncertain': 0, 'no_timestamp': 0,
+             'skipped': 0, 'asr_aligned': 0, 'needs_fix': 0}
     for it in items:
         v = it['verdict']
         if v in stats:
             stats[v] += 1
         else:
             stats['skipped'] += 1
-    stats['needs_fix'] = (stats['drift'] + stats['mismatch'] + stats['conflict']
-                          + stats['asr_aligned'])
+    stats['needs_fix'] = (stats['drift'] + stats['mismatch'] + stats['retime']
+                          + stats['conflict'] + stats['asr_aligned'])
     if audio:
-        stats['audio_off'] = sum(1 for it in items if it.get('audio_verdict') in ('drift', 'mismatch'))
-        stats['audio_ok'] = sum(1 for it in items if it.get('audio_verdict') == 'aligned')
-        stats['audio_na'] = sum(1 for it in items if it.get('audio_verdict') in ('no_audio', 'no_timestamp', 'error'))
+        stats['official_off'] = sum(1 for it in items
+                                    if it.get('official_verdict') in ('mismatch', 'retime'))
+        stats['official_ok'] = sum(1 for it in items if it.get('official_verdict') == 'aligned')
+        stats['official_na'] = sum(1 for it in items if it.get('official_verdict') == 'uncertain')
     nxt = offset + len(chunk)
     return jsonify({'ok': True, 'items': items, 'stats': stats,
                     'next_offset': nxt if nxt < min(len(paths), 2000) else None,
@@ -618,7 +729,8 @@ def _process_one(path: str, options: dict, cancel_event=None) -> dict:
 
     # ---- 1. 本地 .lrc 覆盖 ----
     target_lyric = report['lyric']
-    if options.get('use_lrc'):
+    # 内嵌词为空时用外挂 .lrc 顶上：只有外挂词的曲目同样要能核验和修正
+    if options.get('use_lrc') or not target_lyric:
         lrc = tags.find_external_lrc(path)
         if lrc:
             target_lyric = lrc
@@ -630,61 +742,34 @@ def _process_one(path: str, options: dict, cancel_event=None) -> dict:
     if options.get('fix_lyric'):
         if target_lyric and not lyric_norm.is_instrumental(target_lyric):
             before = target_lyric
-            # 小数位归一 / offset 内联 / 越界裁剪 / 版本差异压缩，全部按音频时长自动判定
-            if options.get('retime', True) and lyric_norm.has_timestamp(before):
+            replaced = False
+            # 先按「原始词」与官方带轴词比对：文本不符→换词，文本一致但轴乱→用官方轴重排
+            timeline = {'verdict': 'none', 'gap': 0, 'offset': 0, 'last': 0, 'notes': []}
+            if options.get('official', True) and lyric_norm.has_timestamp(before):
+                v = _official_verify(title, artist, before, duration)
+                report['official'] = {'verdict': v.get('verdict'), 'sim': v.get('sim', 0),
+                                      'source': v.get('source', ''), 'note': v.get('note', '')}
+                if v.get('verdict') in ('mismatch', 'retime') and v.get('official'):
+                    target_lyric = v['official']
+                    replaced = True
+                    timeline = {'verdict': 'ok', 'gap': 0, 'offset': 0, 'last': 0, 'notes': []}
+                    report['actions'].append('lyric_sourced')
+                    report['official_replaced'] = v.get('verdict')
+                    report['error'] = ''
+                elif v.get('verdict') == 'uncertain':
+                    report['actions'].append('official_uncertain')
+                    if not report.get('error'):
+                        report['error'] = '官方词核验：' + (v.get('note') or '未取到官方词')
+            # 官方词也不可用时退回本地校准：小数位归一 / offset 内联 / 越界裁剪
+            if not replaced and options.get('retime', True) and lyric_norm.has_timestamp(before):
                 target_lyric, timeline = lrc_time.autofit(before, duration)
-            # 时长/格式只能保证「版面对得上」，真正唱到第几秒要靠采样音频判定
-            if options.get('audio_sync') and lyric_norm.has_timestamp(target_lyric):
+            # 音频起音流：真曲上实测与随机词轴同分，已停用；留开关只为复现实验
+            if os.environ.get('SK_FORCE_AUDIO') and lyric_norm.has_timestamp(target_lyric):
                 target_lyric, ainfo = audio_sync.align(target_lyric, path, snap=True,
                                                        expected_duration=duration)
                 report['audio_sync'] = ainfo
                 if ainfo['verdict'] == 'drift':
                     report['actions'].append('audio_synced')
-                elif ainfo['verdict'] == 'tempo':
-                    report['actions'].append('audio_tempo')
-                elif ainfo['verdict'] == 'mismatch':
-                    # 起音流分不清人声与伴奏，判不了「词是错的」：只报未验证，
-                    # 绝不能据此换源——换来的版本可能更差，还把本来对的词扔掉
-                    report['actions'].append('audio_uncertain')
-                    report['error'] = _diag_text(ainfo, path) + '；未验证，未改动词轴'
-                elif ainfo['verdict'] == 'uncertain':
-                    report['actions'].append('audio_uncertain')
-                    report['error'] = _diag_text(ainfo, path)
-                elif ainfo['verdict'] == 'no_audio':
-                    report['actions'].append('audio_no_audio')
-                    if ainfo.get('error') and not report.get('error'):
-                        report['error'] = '音频解码：' + ainfo['error']
-            # 语音识别兜底：起音流分不清人声与伴奏，词级时间戳才是真依据
-            ainfo = report.get('audio_sync') or {}
-            need_asr = bool(options.get('asr_align', True)) and (
-                ainfo.get('verdict') in ('mismatch', 'uncertain', 'no_audio')
-                or not lyric_norm.has_timestamp(target_lyric))
-            # 桌面端没有 Vosk 桥接时直接跳过，不要每条都写「未就绪」刷屏
-            if need_asr and (asr_sync.available() or os.environ.get('SK_FORCE_ASR')):
-                try:
-                    asr_lyric, sinfo = asr_sync.align(target_lyric, path)
-                except Exception as exc:
-                    asr_lyric, sinfo = target_lyric, {
-                        'verdict': 'asr_failed',
-                        'error': f'{type(exc).__name__}: {exc}'[:100]}
-                report['asr'] = sinfo
-                if sinfo.get('verdict') == 'asr_aligned':
-                    target_lyric = asr_lyric
-                    report['actions'] = [a for a in report['actions']
-                                         if not a.startswith('audio_')]
-                    report['actions'].append('asr_aligned')
-                    report['audio_bad'] = False
-                    report['error'] = ''
-                else:
-                    # 语音这一步的结果必须让人看见，否则「修了没修」全靠猜
-                    ratio = int(float(sinfo.get('ratio') or 0) * 100)
-                    why = str(sinfo.get('error') or '')
-                    if why:
-                        note = '语音：' + why
-                    else:
-                        note = '语音只对上 %d%%，不足一半' % ratio
-                    report['actions'].append('asr_low')
-                    report['error'] = ((report.get('error') or '') + '｜' + note).lstrip('｜')
             if target_lyric != report['raw_lyric']:
                 report['actions'].append('lyric_fixed')
             if target_lyric != before:
@@ -858,7 +943,13 @@ def _fix_workers() -> int:
         n = int(os.environ.get('SK_WORKERS') or 4)
     except (TypeError, ValueError):
         n = 4
-    return max(1, min(n, 8))
+    cap = 8
+    try:                       # 手机端同时开太多 MediaCodec 实例容易 OOM
+        from java import jclass  # type: ignore  # noqa: F401
+        cap = 3
+    except Exception:
+        pass
+    return max(1, min(n, cap))
 
 
 def _fix_one(tid: str, path: str, options: dict):

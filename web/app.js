@@ -277,7 +277,7 @@ function renderStats() {
   let needFix = s.need_fix || 0;
   const tl = state.timeline && state.timeline.items;
   if (tl && tl.length) {
-    // 采样体检才是「唱起来对不对」的真相，优先用它算需修复
+    // 官方词核验才是「词对不对」的真相，优先用它算需修复
     needFix = tl.filter(i => ['drift', 'mismatch', 'conflict', 'uncertain', 'no_timestamp'].includes(i.verdict)).length;
   }
   const cards = [
@@ -544,7 +544,7 @@ function batchTimeline() {
   });
 }
 
-/* ============ 时间轴体检：手动扫描「歌词时间轴是否与音频对齐」 ============ */
+/* ============ 时间轴体检：本地词 vs 在线官方带轴词 + 时间轴自洽检查 ============ */
 
 // 有勾选就只体检勾选的，否则体检当前已扫描的全部曲目
 function tlTargets() {
@@ -557,12 +557,12 @@ function tlDeltaText(ms) {
   return (ms > 0 ? '后移 ' : '前移 ') + (Math.abs(ms) / 1000).toFixed(2) + 's';
 }
 
-/* 采样音频检测：分批跑，边跑边把结果刷进体检面板 */
+/* 官方词核验：分批跑，边跑边把结果刷进体检面板 */
 async function tlAudioScan() {
   if (!state.tracks.length) { toast('请先扫描歌曲文件夹'); return; }
   const paths = tlTargets();
   const btn = $('tl-audio');
-  if (btn) { btn.disabled = true; btn.textContent = '采样中…'; }
+  if (btn) { btn.disabled = true; btn.textContent = '核验中…'; }
   let offset = 0;
   let items = [];
   try {
@@ -577,13 +577,13 @@ async function tlAudioScan() {
       offset = d.next_offset;
       state.timeline = {
         items, audio: true,
-        progress: `采样中 ${items.length}/${paths.length}`,
+        progress: `与官方词比对中 ${items.length}/${paths.length}`,
       };
       state.timelineMap = Object.fromEntries(items.map(i => [i.path, i]));
       renderTimelinePanel();
-      if (btn) { btn.disabled = true; btn.textContent = useAsr ? '识别中…' : '采样中…'; }
+      if (btn) { btn.disabled = true; btn.textContent = useAsr ? '识别中…' : '核验中…'; }
     }
-    state.timeline.progress = useAsr ? `已识别 ${items.length} 首` : `已采样 ${items.length} 首`;
+    state.timeline.progress = useAsr ? `已识别 ${items.length} 首` : `已核验 ${items.length} 首`;
     renderTimelinePanel();
     renderStats();
     renderList();
@@ -599,7 +599,7 @@ async function tlScan(silent = false, useAsr = false) {
   if (!state.tracks.length) { if (!silent) toast('请先扫描歌曲文件夹'); return; }
   const paths = tlTargets();
   const btn = $('tl-audio');
-  if (btn) { btn.disabled = true; btn.textContent = '采样中…'; }
+  if (btn) { btn.disabled = true; btn.textContent = '核验中…'; }
   let offset = 0;
   let items = [];
   try {
@@ -612,21 +612,21 @@ async function tlScan(silent = false, useAsr = false) {
       if (!d.ok) { toast(d.error || '时间轴体检失败'); break; }
       items = items.concat(d.items || []);
       offset = d.next_offset;
-      state.timeline = { items, audio: true, progress: `${useAsr ? '语音识别' : '采样'}中 ${items.length}/${paths.length}` };
+      state.timeline = { items, audio: true, progress: `${useAsr ? '语音识别' : '与官方词比对'}中 ${items.length}/${paths.length}` };
       state.timelineMap = Object.fromEntries(items.map(i => [i.path, i]));
       renderTimelinePanel();
-      if (btn) { btn.disabled = true; btn.textContent = '采样中…'; }
+      if (btn) { btn.disabled = true; btn.textContent = '核验中…'; }
     }
-    state.timeline.progress = `已采样 ${items.length} 首`;
+    state.timeline.progress = `已核验 ${items.length} 首`;
     renderTimelinePanel();
     renderStats();
     renderList();
     const s = tlStatsOf(items);
-    toast(`${useAsr ? '语音' : '采样'}体检 ${items.length} 首：偏移 ${s.drift + s.mismatch} · 存疑 ${s.uncertain || 0} · 对齐 ${s.aligned + (s.asr_aligned || 0)}`);
+    toast(`核验 ${items.length} 首：词不符 ${s.mismatch} · 轴需重排 ${s.retime || 0} · 与官方一致 ${s.aligned} · 无法核验 ${s.uncertain}`);
   } catch (e) {
     toast('时间轴体检请求失败：' + e.message);
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '重新采样'; }
+    if (btn) { btn.disabled = false; btn.textContent = '重新核验'; }
   }
 }
 
@@ -641,34 +641,36 @@ function tlScanAsr() {
 }
 
 function tlStatsOf(items) {
-  const s = { total: items.length, aligned: 0, drift: 0, mismatch: 0, conflict: 0,
+  const s = { total: items.length, aligned: 0, drift: 0, mismatch: 0, retime: 0, conflict: 0,
     uncertain: 0, no_timestamp: 0, skipped: 0, audio_off: 0, audio_ok: 0, audio_na: 0 };
   items.forEach(i => {
     const v = i.verdict;
-    if (['aligned', 'drift', 'mismatch', 'conflict', 'uncertain', 'no_timestamp', 'asr_aligned'].includes(v)) s[v] += 1;
+    if (['aligned', 'drift', 'mismatch', 'retime', 'conflict', 'uncertain', 'no_timestamp', 'asr_aligned'].includes(v)) s[v] += 1;
     else s.skipped += 1;
-    if (['drift', 'mismatch'].includes(v)) s.audio_off += 1;
+    if (['drift', 'mismatch', 'retime'].includes(v)) s.audio_off += 1;
     else if (v === 'aligned') s.audio_ok += 1;
     else if (v === 'tempo') s.audio_ok += 1;
     else if (v === 'uncertain') s.audio_na += 1;
   });
-  s.needs_fix = s.drift + s.mismatch + s.conflict + (s.asr_aligned || 0);
+  s.needs_fix = s.drift + s.mismatch + s.retime + s.conflict + (s.asr_aligned || 0);
   return s;
 }
 
 function tlRowHtml(i) {
-  const pct = Math.round((i.audio_score || 0) * 100);
-  // sig＝比「同密度随机歌词的巧合水位」高多少倍，才是真正可比的判据
-  const sig = i.audio_sig ? `${i.audio_sig}×` : '';
+  const sim = Math.round((i.official_sim || 0) * 100);
+  const src = i.official_source ? `${i.official_source} ` : '';
   const audioTag = i.verdict === 'drift'
-      ? `<span class="tl-tag mixed">贴合 ${pct}% · ${(i.delta > 0 ? '+' : '')}${((i.delta || 0) / 1000).toFixed(2)}s</span>`
+      ? `<span class="tl-tag mixed">${(i.delta > 0 ? '+' : '')}${((i.delta || 0) / 1000).toFixed(2)}s</span>`
     : i.verdict === 'tempo' ? `<span class="tl-tag ok">速度差已校正</span>`
-    : i.verdict === 'mismatch' ? `<span class="tl-tag mixed">贴合 ${pct}% · 未验证</span>`
+    : i.verdict === 'mismatch' ? `<span class="tl-tag mixed">${src}文本仅对 ${sim}%</span>`
+    : i.verdict === 'retime' ? `<span class="tl-tag mixed">${src}文本一致 · 轴需重排</span>`
     : i.verdict === 'asr_aligned' ? `<span class="tl-tag ok">语音对上 ${Math.round((i.asr_ratio || 0) * 100)}%</span>`
-    : i.verdict === 'uncertain' ? `<span class="tl-tag mixed">贴合 ${pct}% · ${sig} 存疑</span>`
-    : i.verdict === 'aligned' ? `<span class="tl-tag ok">贴合 ${pct}%${sig ? ` · ${sig}` : ''}</span>` : '';
+    : i.verdict === 'uncertain' ? `<span class="tl-tag mixed">无官方词可比</span>`
+    : i.verdict === 'aligned' ? `<span class="tl-tag ok">${src}${sim}% 一致</span>` : '';
   const note = i.verdict === 'drift' ? tlDeltaText(i.delta)
-    : i.verdict === 'mismatch' ? `差 ${(Math.abs(i.gap || 0) / 1000).toFixed(0)}s`
+    : i.verdict === 'mismatch' ? '词与官方不符'
+    : i.verdict === 'retime' ? '时间轴需重排'
+    : i.verdict === 'uncertain' ? '无法核验（无官方词）'
     : i.verdict === 'conflict' ? `内外差 ${((i.conflict_ms || 0) / 1000).toFixed(1)}s`
     : (i.verdict === 'no_timestamp' ? '缺时间轴 LRC' : (i.label || ''));
   return `
@@ -690,6 +692,7 @@ function renderTimelinePanel() {
   const s = tlStatsOf(items);
   const drift = items.filter(i => i.verdict === 'drift');
   const bad = items.filter(i => i.verdict === 'mismatch');
+  const retime = items.filter(i => i.verdict === 'retime');
   const clash = items.filter(i => i.verdict === 'conflict');
   const showable = items.filter(i => i.verdict !== 'aligned');
   const detail = showable.slice(0, 10);
@@ -709,15 +712,15 @@ function renderTimelinePanel() {
         ${s.uncertain ? `<span class="summary-chip warn">证据不足 ${s.uncertain}</span>` : ''}
         ${s.no_timestamp ? `<span class="summary-chip neutral">无时间轴 ${s.no_timestamp}</span>` : ''}
         ${s.skipped ? `<span class="summary-chip neutral">跳过 ${s.skipped}</span>` : ''}
-        ${d.audio ? `<span class="summary-chip neutral">采样贴合 ${s.audio_ok} 首</span>` : ''}
+        ${d.audio ? `<span class="summary-chip neutral">与官方一致 ${s.aligned} 首</span>` : ''}
         ${d.progress ? `<span class="summary-chip neutral">${escapeHtml(d.progress)}</span>` : ''}
       </div>
       ${detail.length ? `<div class="tl-list">${detail.map(tlRowHtml).join('')}${more > 0 ? `<div class="tl-more">…另有 ${more} 首，见列表角标</div>` : ''}</div>`
         : '<div class="tl-empty">全部歌词时间轴与音频时长一致</div>'}
       <div class="tl-actions">
-        <button class="mini-btn" id="tl-align" ${(drift.length + bad.length) ? '' : 'disabled'}>按采样对齐（${drift.length + bad.length}）</button>
+        <button class="mini-btn" id="tl-align" ${(drift.length + bad.length + retime.length) ? '' : 'disabled'}>按官方词修正（${(drift.length + bad.length + retime.length)}）</button>
         <button class="mini-btn danger" id="tl-refetch" ${bad.length ? '' : 'disabled'}>换源重取（${bad.length}）</button>
-        <button class="mini-btn" id="tl-rescan">重新采样</button>
+        <button class="mini-btn" id="tl-rescan">重新核验</button>
       </div>
     </div>`;
   panel.classList.remove('hidden');
@@ -941,9 +944,10 @@ async function rescanSilently() {
 
 const ACTION_TEXT = {
   lyric_fixed: '歌词清洗', lyric_retimed: '词轴校准', timeline_trimmed: '裁越界行',
-  timeline_refetched: '换源重取词轴', lrc_synced: '同步外挂 lrc', audio_synced: '按采样对齐',
+  timeline_refetched: '换源重取词轴', lrc_synced: '同步外挂 lrc', audio_synced: '官方词重排',
   audio_tempo: '按速度差校正', asr_aligned: '按语音重排', asr_low: '语音未对上',
-  audio_uncertain: '未验证（证据不足）', audio_mismatch: '未验证版本', audio_no_audio: '无法解码音频',
+  audio_uncertain: '无法核验', audio_mismatch: '词与官方不符', audio_no_audio: '无法解码音频',
+  lyric_sourced: '换官方词源', official_uncertain: '无法核验',
   lrc: '优先本地 lrc', lyric_backup: '在线补词', cover_backup: '在线补封面',
   cover_from_file: '本地封面', lyric_missing: '缺歌词', backup_failed: '在线未取到',
   cover_failed: '封面失败', cover_unsupported: '封面格式不支持', deleted: '已删除',
@@ -953,11 +957,11 @@ const ACTION_TEXT = {
 function actionText(a) { return ACTION_TEXT[a] || a; }
 
 function taskSummary(results) {
-  const ACTIONS_OK = new Set(['lyric_fixed', 'lyric_retimed', 'timeline_trimmed', 'timeline_refetched', 'lrc_synced', 'audio_synced', 'audio_tempo', 'asr_aligned', 'lrc', 'cover_from_file', 'lyric_backup', 'cover_backup', 'deleted']);
+  const ACTIONS_OK = new Set(['lyric_fixed', 'lyric_retimed', 'timeline_trimmed', 'timeline_refetched', 'lrc_synced', 'audio_synced', 'audio_tempo', 'asr_aligned', 'lyric_sourced', 'lrc', 'cover_from_file', 'lyric_backup', 'cover_backup', 'deleted']);
   const FAIL_ACTS = ['failed', 'backup_failed', 'missing', 'cover_failed',
     'cover_unsupported', 'lyric_missing'];
   // 存疑＝采样给不出结论或歌词版本对不上：没改文件，也不算失败
-  const SUSPECT_ACTS = ['audio_mismatch', 'audio_uncertain', 'audio_no_audio', 'asr_low', 'timeline_kept'];
+  const SUSPECT_ACTS = ['audio_mismatch', 'audio_uncertain', 'audio_no_audio', 'asr_low', 'timeline_kept', 'official_uncertain'];
   let ok = 0, backup = 0, fail = 0, suspect = 0, skip = 0;
   (results || []).forEach(r => {
     const acts = r.actions || [];
@@ -1291,7 +1295,7 @@ function bindSingleMenu() {
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSingleMenu(); });
 }
 
-/* 歌词对齐：按采样音频把词轴整体挪到真正的起唱位置 */
+/* 歌词修正：本地词与官方不符 → 换官方词；文本一致但轴乱 → 用官方时间轴重排 */
 function batchAlign() {
   const paths = collectPaths().length ? collectPaths() : getVisible().map(t => t.path);
   if (!paths.length) { toast('请先勾选要处理的歌曲，或扫描文件夹后全选'); return; }

@@ -731,6 +731,9 @@ input { font: inherit; }
 .tl-tag.drift { background: var(--orange-soft); color: var(--orange); }
 .tl-tag.mismatch { background: var(--red-soft); color: var(--red); }
 .tl-tag.conflict { background: var(--red-soft); color: var(--red); }
+.tl-tag.retime { background: var(--orange-soft); color: var(--orange); }
+.tl-tag.aligned { background: var(--green-soft); color: var(--green); }
+.tl-tag.uncertain { background: color-mix(in srgb, var(--blue) 16%, transparent); color: var(--blue); }
 .tl-tag.ok { background: var(--green-soft); color: var(--green); }
 .tl-tag.mixed { background: color-mix(in srgb, var(--blue) 16%, transparent); color: var(--blue); }
 .tl-tag.no_timestamp { background: var(--blue-soft); color: var(--blue); }

@@ -31,7 +31,7 @@
   <!-- 顶部任务面板：可并行多个修复 / 删除任务，常驻可见 -->
   <section id="task-panel" class="task-panel hidden"></section>
 
-  <!-- 时间轴体检面板：手动扫描歌词时间轴与音频是否对齐（只读，不改文件） -->
+  <!-- 时间轴体检面板：本地词与在线官方带轴词比对 + 时间轴自洽检查（只读，不改文件） -->
   <section id="tl-panel" class="tl-panel hidden"></section>
 
   <main class="content">
@@ -52,8 +52,8 @@
         <div class="menu-wrap">
           <button id="btn-single" class="btn btn-ghost" aria-haspopup="true" aria-expanded="false">单项修复 ▾</button>
           <div id="single-menu" class="menu hidden" role="menu">
-            <button data-act="scan-timeline" role="menuitem">歌词时间轴体检<span>采样音频，逐首判定</span></button>
-            <button data-act="scan-asr" role="menuitem">语音体检<span>离线语音识别，慢但准</span></button>
+            <button data-act="scan-timeline" role="menuitem">歌词时间轴核验<span>与官方带轴词比对</span></button>
+            <button data-act="scan-asr" role="menuitem">语音体检（实验）<span>离线语音识别，慢且不稳</span></button>
             <button data-act="lyric" role="menuitem">只修歌词<span>清洗 / 补轴 / 换源</span></button>
             <button data-act="cover" role="menuitem">内嵌封面</button>
             <button data-act="dedup" role="menuitem">去重清理</button>
@@ -61,7 +61,7 @@
             <button data-act="delete" class="danger" role="menuitem">删除所选</button>
           </div>
         </div>
-        <button id="btn-align" class="btn btn-accent">歌词对齐</button>
+        <button id="btn-align" class="btn btn-accent">歌词修正</button>
       </div>
     </section>
 
