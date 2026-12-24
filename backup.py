@@ -313,6 +313,27 @@ class FallbackProvider:
             return best[1]
         return loose[2] if loose else ''
 
+    def _spw(self, title: str, artist: str, need_timeline: bool, cancel_event,
+             duration, want_lyric: bool):
+        """SPW 多源歌词（AMLL/QQ/酷狗/网易云/LUNABEAT/… 并发检索）。失败返回 {}。"""
+        try:
+            import re as _re
+            import spw_lyrics as _L
+            import spw_sources as _S
+            arts = [a.strip() for a in _re.split(r'[/、,&×;]| feat\.? | ft\.? ', artist or '',
+                                                   flags=_re.I) if a and a.strip()]
+            if not arts:
+                arts = [artist or '']
+            q = _L.TrackQuery(title=title, artists=arts,
+                              duration_ms=int(duration * 1000) if duration else None)
+            r = _S.resolve(q, need_timeline=need_timeline, cancel_event=cancel_event,
+                           total_budget=16.0)
+            if not r or not r.get('lyric'):
+                return {}
+            return r
+        except Exception:
+            return {}
+
     def fetch(self, title: str, artist: str, want_lyric=True, want_cover=True,
               need_timeline=False, cancel_event=None, duration=None,
               audio_score=None) -> dict:
@@ -330,7 +351,22 @@ class FallbackProvider:
         if not keyword or not title:
             return result
 
-        infos, errors = self._search(keyword, cancel_event)
+        spw = {}
+        if want_lyric and (cancel_event is None or not cancel_event.is_set()):
+            spw = self._spw(title, artist, need_timeline, cancel_event, duration, want_lyric)
+            if spw.get('lyric'):
+                result['lyric'] = _clean_lrc(spw['lyric'])
+                result['source'] = spw.get('source') or 'SPW'
+                result['matched_name'] = str(spw.get('matched_name') or '')
+                result['matched_artist'] = str(spw.get('matched_artist') or '')
+                result['matched_duration'] = int(spw.get('matched_duration') or 0)
+                result['spw_detail'] = str(spw.get('detail') or '')
+
+        need_search = want_cover or (want_lyric and not result['lyric'])
+        if need_search and (cancel_event is None or not cancel_event.is_set()):
+            infos, errors = self._search(keyword, cancel_event)
+        else:
+            infos, errors = [], []
         if errors:
             result['search_fail'] = errors[0]
         if not infos or (cancel_event is not None and cancel_event.is_set()):
@@ -340,12 +376,13 @@ class FallbackProvider:
                    reverse=True)
         si = infos[0]
 
-        result['matched_name'] = str(getattr(si, 'song_name', '') or '')
-        result['matched_artist'] = str(getattr(si, 'singers', '') or '')
-        result['matched_duration'] = int(getattr(si, 'duration_s', 0) or 0)
-        result['source'] = SOURCE_LABEL.get(getattr(si, 'source', ''), '在线')
+        if not result['source']:
+            result['matched_name'] = str(getattr(si, 'song_name', '') or '')
+            result['matched_artist'] = str(getattr(si, 'singers', '') or '')
+            result['matched_duration'] = int(getattr(si, 'duration_s', 0) or 0)
+            result['source'] = SOURCE_LABEL.get(getattr(si, 'source', ''), '在线')
 
-        if want_lyric:
+        if want_lyric and not result['lyric']:
             result['lyric'] = self._pick_lyric(infos, title, artist,
                                                need_timeline, duration,
                                                audio_score=audio_score)

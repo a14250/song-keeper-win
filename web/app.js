@@ -281,17 +281,17 @@ function renderStats() {
     needFix = tl.filter(i => ['drift', 'mismatch', 'conflict', 'uncertain', 'no_timestamp'].includes(i.verdict)).length;
   }
   const cards = [
-    { num: s.total || 0, label: '扫描曲目', cls: '' },
-    { num: s.duplicates || 0, label: '重复组', cls: 'c-orange' },
-    { num: s.no_lyric || 0, label: '缺歌词', cls: 'c-red' },
-    { num: s.no_timestamp || 0, label: '无时间轴', cls: 'c-orange' },
-    { num: s.no_cover || 0, label: '缺封面', cls: 'c-blue' },
-    { num: needFix, label: '需修复', cls: 'c-green' },
+    { num: s.total || 0, label: '扫描曲目', tone: '' },
+    { num: s.duplicates || 0, label: '重复组', tone: 'orange' },
+    { num: s.no_lyric || 0, label: '缺歌词', tone: 'red' },
+    { num: s.no_timestamp || 0, label: '无时间轴', tone: 'orange' },
+    { num: s.no_cover || 0, label: '缺封面', tone: 'blue' },
+    { num: needFix, label: '需修复', tone: 'blue' },
   ];
   $('stats').innerHTML = cards.map(c => `
-    <div class="stat-card">
-      <div class="stat-num ${c.cls}">${c.num}</div>
-      <div class="stat-label">${c.label}</div>
+    <div class="stat-card tone-${c.tone || 'none'} ${c.num ? '' : 'zero'}">
+      <div class="stat-label"><span class="stat-dot"></span>${c.label}</div>
+      <div class="stat-num">${c.num}</div>
     </div>`).join('');
 }
 
@@ -384,6 +384,13 @@ function groupHtml(members) {
   return `<div class="dup-group" data-group="${escapeHtml(gid)}">${head}${members.map(rowHtml).join('')}</div>`;
 }
 
+/* 封面占位色相：标题+艺人稳定散列到 0–359，每行一块各自的柔和渐变 */
+function hueOf(str) {
+  let h = 0;
+  for (const ch of String(str || '')) h = (h * 31 + ch.codePointAt(0)) % 360;
+  return h;
+}
+
 function rowHtml(t) {
   const checked = isSelected(t.path) ? 'checked' : '';
   const isDupBest = (t.group_size || 1) > 1 && t.is_best;
@@ -399,26 +406,26 @@ function rowHtml(t) {
     tags.push(`<span class="tag tl-mismatch">时轴未验证</span>`);
   }
 
+  const metaBits = [escapeHtml(fmtQuality(t)), fmtDuration(t.duration)];
+  if (t.size) metaBits.push(fmtSize(t.size));
   return `
   <div class="track-row ${t.is_best ? 'best' : ''} ${isSelected(t.path) ? 'selected' : ''}" data-path="${escapeHtml(t.path)}">
     <input type="checkbox" class="track-check" data-path="${escapeHtml(t.path)}" ${checked} ${cbDisabled}>
-    <div class="track-cover">♪</div>
+    <div class="track-cover" style="--h:${hueOf(t.title + t.artist)}" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div>
     <div class="track-main">
       <div class="track-title">${escapeHtml(t.title)}</div>
       <div class="track-artist">${escapeHtml(t.artist || '未知艺人')} · ${escapeHtml(t.album || '')}</div>
+      <div class="track-meta-line">${metaBits.join(' · ')}</div>
     </div>
     <div class="track-side">
       <div class="track-tags">${tags.join('')}</div>
-      <div class="track-meta">
-        <span class="meta-chip">${escapeHtml(fmtQuality(t))}</span>
-        <span class="meta-chip">${fmtDuration(t.duration)}</span>
-        ${t.size ? `<span class="meta-chip">${fmtSize(t.size)}</span>` : ''}
+      <div class="track-status">
+        <span class="status-dots">
+          <span class="dot ${t.has_lyric ? 'on' : 'off'}">词</span>
+          <span class="dot ${t.has_cover ? 'on' : 'off'}">封面</span>
+        </span>
+        <span class="chips">${lyricFormatChip(t)}${issueChips(t)}</span>
       </div>
-      <div class="status-dots">
-        <span class="dot ${t.has_lyric ? 'on' : 'off'}">词</span>
-        <span class="dot ${t.has_cover ? 'on' : 'off'}">封面</span>
-      </div>
-      <div class="chips">${lyricFormatChip(t)}${issueChips(t)}</div>
     </div>
   </div>`;
 }
@@ -529,6 +536,18 @@ function collectTimelinePaths() {
   return base.filter(p => {
     const t = byPath[p];
     return t && t.has_lyric && !t.has_timestamp;
+  });
+}
+
+function batchAiAlign() {
+  // 离线 AI 打轴：强制重打所选（或可见）曲目的歌词时间轴；缺词缺封面照旧在线兜底
+  const paths = collectPaths().length ? collectPaths() : getVisible().map(t => t.path);
+  if (!paths.length) { toast('没有可处理的曲目'); return; }
+  if (!confirm(`将对 ${paths.length} 首歌曲做 AI 打轴（约 2 分钟/首），期间不要关闭程序。继续？`)) return;
+  runFix(paths, {
+    fix_lyric: false, retime: false, use_lrc: false, sync_lrc: true,
+    embed_cover: false, backup_fill: $('opt-backup').checked,
+    ai_align: true, ai_force: true,
   });
 }
 
@@ -802,6 +821,7 @@ async function confirmAutofix() {
     // 一键修复默认走采样对齐：只按时长修，唱起来还是错位的
     audio_sync: true, asr_align: true, timeline: true,
     use_lrc: $('opt-lrc').checked, backup_fill: $('opt-backup').checked,
+    ai_align: !!($('opt-ai') && $('opt-ai').checked),
   };
   closeAutofix();
   if (!folder || !paths.length) { toast('请先勾选要一键修复的曲目'); return; }
@@ -951,15 +971,16 @@ const ACTION_TEXT = {
   lrc: '优先本地 lrc', lyric_backup: '在线补词', cover_backup: '在线补封面',
   cover_from_file: '本地封面', lyric_missing: '缺歌词', backup_failed: '在线未取到',
   cover_failed: '封面失败', cover_unsupported: '封面格式不支持', deleted: '已删除',
-  failed: '失败',
+  failed: '失败', ai_aligned: 'AI 打轴', ai_failed: 'AI 打轴失败',
+  ai_unavailable: 'AI 模型未就绪',
 };
 
 function actionText(a) { return ACTION_TEXT[a] || a; }
 
 function taskSummary(results) {
-  const ACTIONS_OK = new Set(['lyric_fixed', 'lyric_retimed', 'timeline_trimmed', 'timeline_refetched', 'lrc_synced', 'audio_synced', 'audio_tempo', 'asr_aligned', 'lyric_sourced', 'lrc', 'cover_from_file', 'lyric_backup', 'cover_backup', 'deleted']);
+  const ACTIONS_OK = new Set(['lyric_fixed', 'lyric_retimed', 'timeline_trimmed', 'timeline_refetched', 'lrc_synced', 'audio_synced', 'audio_tempo', 'asr_aligned', 'lyric_sourced', 'lrc', 'cover_from_file', 'lyric_backup', 'cover_backup', 'deleted', 'ai_aligned']);
   const FAIL_ACTS = ['failed', 'backup_failed', 'missing', 'cover_failed',
-    'cover_unsupported', 'lyric_missing'];
+    'cover_unsupported', 'lyric_missing', 'ai_failed', 'ai_unavailable'];
   // 存疑＝采样给不出结论或歌词版本对不上：没改文件，也不算失败
   const SUSPECT_ACTS = ['audio_mismatch', 'audio_uncertain', 'audio_no_audio', 'asr_low', 'timeline_kept', 'official_uncertain'];
   let ok = 0, backup = 0, fail = 0, suspect = 0, skip = 0;
@@ -1055,7 +1076,7 @@ function taskCardHtml(t) {
 
   // 逐首结果：成功 / 失败 都能点开看，不再只报一个总数
   const FAIL_ACTS = ['failed', 'backup_failed', 'missing', 'cover_failed',
-    'cover_unsupported', 'lyric_missing'];
+    'cover_unsupported', 'lyric_missing', 'ai_failed', 'ai_unavailable'];
   const SUSPECT_ACTS = ['audio_mismatch', 'audio_uncertain', 'audio_no_audio', 'timeline_kept'];
   const results = t.results || [];
   const fails = results.filter(r => (r.actions || []).some(a => FAIL_ACTS.includes(a)));
@@ -1302,7 +1323,7 @@ function batchAlign() {
   return runFix(paths, {
     fix_lyric: true, retime: true, use_lrc: $('opt-lrc').checked,
     sync_lrc: true, embed_cover: false, backup_fill: false, audio_sync: true,
-    asr_align: true,
+    asr_align: true, ai_align: true,
   });
 }
 
@@ -1335,6 +1356,7 @@ function bind() {
   // 三个动作：一键修复 / 单项修复（下拉）/ 歌词对齐
   $('btn-autofix').addEventListener('click', openAutofix);
   $('btn-align').addEventListener('click', batchAlign);
+  $('btn-aialign').addEventListener('click', batchAiAlign);
   bindSingleMenu();
 
   $('sheet-close').addEventListener('click', closeSheet);

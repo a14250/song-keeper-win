@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
   <title>音乐标签优选 · 歌词封面修复</title>
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -10,10 +13,12 @@
   <!-- 顶部导航（毛玻璃固定层） -->
   <header class="topbar">
     <div class="brand">
-      <div class="brand-logo">♪</div>
+      <div class="brand-logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+      </div>
       <div class="brand-text">
         <div class="brand-title">音乐标签优选</div>
-        <div class="brand-sub">去重 · 歌词 · 封面 一体化修复</div>
+        <div class="brand-sub">去重 · 歌词 · 封面 · AI 打轴</div>
       </div>
     </div>
     <div class="topbar-controls">
@@ -40,35 +45,53 @@
 
     <!-- 工具栏 -->
     <section class="toolbar">
-      <label class="check-all">
-        <input type="checkbox" id="check-all">
-        <span>全选</span>
-      </label>
-      <span id="selected-count" class="selected-count">未选择</span>
-      <div class="toolbar-actions">
+      <div class="toolbar-top">
+        <label class="check-all">
+          <input type="checkbox" id="check-all">
+          <span>全选</span>
+        </label>
+        <span id="selected-count" class="selected-count">未选择</span>
+        <div class="toolbar-actions">
+          <button id="btn-autofix" class="btn btn-primary">
+            <svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 4.7 4.6 1.8-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.8z"/><path d="M18.5 14.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg>
+            一键修复
+          </button>
+          <div class="menu-wrap">
+            <button id="btn-single" class="btn btn-ghost" aria-haspopup="true" aria-expanded="false">单项修复
+              <svg class="btn-ico btn-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <div id="single-menu" class="menu hidden" role="menu">
+              <button data-act="scan-timeline" role="menuitem">歌词时间轴核验<span>与官方带轴词比对</span></button>
+              <button data-act="scan-asr" role="menuitem">语音体检（实验）<span>离线语音识别，慢且不稳</span></button>
+              <button data-act="lyric" role="menuitem">只修歌词<span>清洗 / 补轴 / 换源</span></button>
+              <button data-act="cover" role="menuitem">内嵌封面</button>
+              <button data-act="dedup" role="menuitem">去重清理</button>
+              <button data-act="diag" role="menuitem">网络自检</button>
+              <button data-act="delete" class="danger" role="menuitem">删除所选</button>
+            </div>
+          </div>
+          <button id="btn-align" class="btn btn-tinted">
+            <svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H10l-4.6 3.6c-.7.5-1.4 0-1.4-.8z"/><path d="M8 9h8M8 12h5"/></svg>
+            歌词修正
+          </button>
+          <button id="btn-aialign" class="btn btn-tinted" title="离线语音模型（HubertFA + HTDemucs）逐行识别歌词时间轴，约 2 分钟/首">
+            <svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/></svg>
+            AI 打轴
+          </button>
+        </div>
+      </div>
+      <div class="toolbar-opts">
+        <span class="opts-title">修复选项</span>
         <label class="toggle"><input type="checkbox" id="opt-lrc" checked><span>优先同名 .lrc</span></label>
         <label class="toggle"><input type="checkbox" id="opt-backup" checked><span>在线兜底补全</span></label>
-        <button id="btn-autofix" class="btn btn-primary">一键修复</button>
-        <div class="menu-wrap">
-          <button id="btn-single" class="btn btn-ghost" aria-haspopup="true" aria-expanded="false">单项修复 ▾</button>
-          <div id="single-menu" class="menu hidden" role="menu">
-            <button data-act="scan-timeline" role="menuitem">歌词时间轴核验<span>与官方带轴词比对</span></button>
-            <button data-act="scan-asr" role="menuitem">语音体检（实验）<span>离线语音识别，慢且不稳</span></button>
-            <button data-act="lyric" role="menuitem">只修歌词<span>清洗 / 补轴 / 换源</span></button>
-            <button data-act="cover" role="menuitem">内嵌封面</button>
-            <button data-act="dedup" role="menuitem">去重清理</button>
-            <button data-act="diag" role="menuitem">网络自检</button>
-            <button data-act="delete" class="danger" role="menuitem">删除所选</button>
-          </div>
-        </div>
-        <button id="btn-align" class="btn btn-accent">歌词修正</button>
+        <label class="toggle" title="离线语音模型逐行对齐歌词时间轴，约 2 分钟/首"><input type="checkbox" id="opt-ai"><span>AI 打轴（慢）</span></label>
       </div>
     </section>
 
     <!-- 搜索 + 排序 -->
     <section class="search-bar">
       <div class="search-box">
-        <span class="search-icon">⌕</span>
+        <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
         <input id="search-input" class="search-input" type="text" placeholder="搜索标题、艺人、专辑…" autocomplete="off">
       </div>
       <label class="sort-box">
@@ -102,7 +125,9 @@
 
     <!-- 空状态 -->
     <section id="empty" class="empty hidden">
-      <div class="empty-icon">♪</div>
+      <div class="empty-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+      </div>
       <div class="empty-title">还没有扫描歌曲</div>
       <div class="empty-sub">选择文件夹后点击「扫描」，自动检查重复、歌词与封面</div>
     </section>

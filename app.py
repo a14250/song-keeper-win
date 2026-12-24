@@ -21,7 +21,7 @@ import asr_sync
 import dedup
 from backup import PROVIDER, _sniff_image
 
-APP_VERSION = '1.4.3'
+APP_VERSION = '1.5.1'
 
 # 源码运行时用脚本目录；PyInstaller 冻结后页面资源在 sys._MEIPASS 里
 if getattr(sys, 'frozen', False):
@@ -716,6 +716,31 @@ def _sync_sidecar(path: str, lyric: str, options: dict) -> bool:
     return bool(tags.write_external_lrc(path, lyric))
 
 
+def _timeline_suspect(lyric: str, duration=None, title: str = '', artist: str = '') -> bool:
+    """已有时间轴是否明显可疑：多数行没时间戳 / 乱序 / 行距过密 / 末行超时长。
+
+    只统计真正的歌词行（跳过作词作曲等署名行、标题行）；纯音乐/只有署名的歌词返回 False。
+    """
+    try:
+        import spw_align
+        ent = spw_align.parse_entries(lyric or '')
+        real = [e for e in ent if e.get('kind') == 'line' and (e.get('text') or '').strip()
+                and not spw_align.is_credit_line(e.get('text'), title or '', artist or '')]
+        if len(real) < 2:
+            return False
+        ts = [float(e['ts']) for e in real if e.get('ts') is not None]
+        if len(ts) < 0.6 * len(real):     # 多数歌词行没有时间戳（纯文本 / 只标了一两行）
+            return True
+        if any(b < a - 0.05 for a, b in zip(ts, ts[1:])):   # 乱序
+            return True
+        dur = float(duration or 0)
+        if dur and ts[-1] > dur + 3.0:     # 末行时间戳超出音频时长
+            return True
+    except Exception:
+        return False
+    return False
+
+
 def _process_one(path: str, options: dict, cancel_event=None) -> dict:
     """单首修复 / 内嵌，返回带 actions 的报告。"""
     report = tags.inspect_track(path)
@@ -911,6 +936,44 @@ def _process_one(path: str, options: dict, cancel_event=None) -> dict:
                 reasons.append(f"歌词：{fetched.get('search_fail') or '在线未取到歌词'}")
             if reasons:
                 report['error'] = '；'.join(reasons)
+
+    # ---- 5. 本地 AI 打轴（内嵌 HTDemucs 人声分离 + HubertFA 音素对齐，离线）----
+    if options.get('ai_align') and not options.get('dry_run'):
+        cur = report.get('lyric') or ''
+        if cur.strip() and not lyric_norm.is_instrumental(cur):
+            try:
+                import spw_align
+                ok_ai, why = spw_align.available()
+            except Exception as exc:  # noqa: BLE001
+                ok_ai, why = False, str(exc)
+            if not ok_ai:
+                report['actions'].append('ai_unavailable')
+                report['ai_reason'] = why
+            elif (options.get('ai_force') or timeline_bad
+                  or not lyric_norm.has_timestamp(cur)
+                  or _timeline_suspect(cur, duration, title, artist)):
+                res = spw_align.align_lyric(cur, path, title=title, artist=artist,
+                                            cancel_event=cancel_event)
+                ainfo = res.get('info') or {}
+                report['ai_align'] = ainfo
+                if ainfo.get('ok'):
+                    new_lyric = res.get('lyric') or ''
+                    if new_lyric:
+                        tags.write_lyric(audio, fmt, new_lyric)
+                        if _sync_sidecar(path, new_lyric, options):
+                            report['actions'].append('lrc_synced')
+                        report['lyric'] = new_lyric
+                    report['actions'].append('ai_aligned')
+                    timeline = {'verdict': 'ok', 'gap': 0, 'offset': 0, 'last': 0,
+                                'notes': []}
+                    report['timeline'] = timeline
+                    timeline_bad = False
+                    if str(report.get('error') or '').startswith(('官方词核验', '时间轴与音频')):
+                        report['error'] = ''
+                else:
+                    report['actions'].append('ai_failed')
+                    if not report.get('error'):
+                        report['error'] = 'AI 打轴失败：' + (ainfo.get('reason') or '未知原因')
 
     # 时间轴仍与音频不符（无源可换）：透出原因，便于前端标红
     if report.get('timeline', {}).get('verdict') == 'mismatch' and not report.get('error'):

@@ -27,3 +27,6 @@ m3u8
 pywidevine
 ytmusicapi
 aigpy
+
+numpy>=1.26
+onnxruntime>=1.20
