@@ -21,7 +21,7 @@ import asr_sync
 import dedup
 from backup import PROVIDER, _sniff_image
 
-APP_VERSION = '1.5.1'
+APP_VERSION = '1.6.0'
 
 # 源码运行时用脚本目录；PyInstaller 冻结后页面资源在 sys._MEIPASS 里
 if getattr(sys, 'frozen', False):

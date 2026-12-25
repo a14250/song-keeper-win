@@ -1,6 +1,6 @@
 # 音乐标签优选（Windows 版）
 
-同名安卓 App 的桌面版：本地 Flask 服务 + 同一套 Apple 设计风格 Web 界面，双击 exe 自动开浏览器。
+同名安卓 App 的桌面版：本地 Flask 服务 + 同一套 Apple Design · 液态玻璃（Liquid Glass）Web 界面，双击 exe 自动开浏览器。
 
 ## 功能
 
@@ -39,6 +39,15 @@ python launcher.py
 ## 打包 exe
 
 双击 `打包Windows.bat`，产物在 `dist\音乐标签优选\`，运行 `音乐标签优选.exe`。
+
+## v1.6.0 液态玻璃 UI 升级
+
+- 界面按 `liquid-glass-global` v3.0 规范重做：浅色（米白 `#F2F2F7`）/ 深色（`#131316`）双主题自动跟随系统。
+- 玻璃只铺在功能层：顶栏、下拉菜单、详情抽屉、确认弹窗、Toast 为真背景模糊（`blur(28px) saturate(180%)` + 不均匀 rim + 内高光）；内容层卡片保持实心，玻璃内不再叠玻璃。
+- Apple Design 控件体系：实心蓝胶囊主按钮 / tinted 次按钮 / ghost / 实心红危险按钮，点击区 ≥44px，自绘复选框与 iOS 开关，按压回弹反馈。
+- 响应式：桌面 6 列统计卡，≤1100px 3 列；≤800px 顶栏两行；手机端工具条 2 列网格、分段筛选横滚、详情抽屉全宽上滑。
+- 无障碍与降级：`prefers-reduced-motion` 关动画、`prefers-reduced-transparency` 与不支持 `backdrop-filter` 时玻璃转实心、`forced-colors` 高对比、键盘 `:focus-visible` 焦点环、Toast `aria-live`。
+- 详情元信息不再单行截断；其余功能与 v1.5.1 一致（歌词/封面/去重/时间轴体检/AI 打轴/SPW 多源）。
 
 ## v1.5.1 时间轴修复
 

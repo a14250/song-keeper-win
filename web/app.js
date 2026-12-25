@@ -1407,3 +1407,32 @@ function initScrollVeil() {
 bind();
 initScrollVeil();
 render();
+
+/* ============ 液态玻璃按压反馈（事件委托：动态渲染出来的按钮同样生效） ============
+   规范：pointerdown 立刻进入按压缩放（.is-pressed），抬起后播放弹性回落（.is-releasing）。
+   只用 transform / opacity 做动效；reduced-motion 下直接跳过回落动画。 */
+(function initGlassPress() {
+  const SEL = '.btn, .mini-btn, .icon-btn, .filter-chip, .tr-tab, .menu button, .history-item, .history-clear';
+  const reduced = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+  let pressed = null;
+  const release = (el) => {
+    if (!el) return;
+    el.classList.remove('is-pressed');
+    if (reduced.matches) return;
+    el.classList.remove('is-releasing');
+    void el.offsetWidth;           // 强制回流，连点也能重放弹簧动画
+    el.classList.add('is-releasing');
+    setTimeout(() => el.classList.remove('is-releasing'), 420);
+  };
+  document.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    const el = e.target && e.target.closest ? e.target.closest(SEL) : null;
+    if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return;
+    pressed = el;
+    el.classList.remove('is-releasing');
+    el.classList.add('is-pressed');
+  }, { passive: true });
+  const up = () => { if (!pressed) return; const el = pressed; pressed = null; release(el); };
+  document.addEventListener('pointerup', up, { passive: true });
+  document.addEventListener('pointercancel', up, { passive: true });
+})();
